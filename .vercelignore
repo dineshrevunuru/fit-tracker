@@ -1,0 +1,10 @@
+# Local-only files — never deploy these
+server.py
+.env
+.env.example
+*.md
+schema.sql
+supabase/
+__pycache__/
+*.pyc
+.DS_Store

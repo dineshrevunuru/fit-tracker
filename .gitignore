@@ -1,0 +1,14 @@
+# Secrets — NEVER commit
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store

@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "api/plan.py": { "maxDuration": 300 },
+    "api/estimate.py": { "maxDuration": 30 },
+    "api/dinner.py": { "maxDuration": 60 }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/tracker.html" }
+  ]
+}
