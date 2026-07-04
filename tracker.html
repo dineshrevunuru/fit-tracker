@@ -119,6 +119,11 @@
   .chip{background:var(--card);border:1.5px solid var(--line);color:var(--ink);font-size:13px;font-weight:600;padding:7px 13px;border-radius:20px;line-height:1}
   .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
   .dinopt{align-items:flex-start}
+  .ebal{display:flex;justify-content:space-around;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:13px 0;margin:2px 0 14px}
+  .ebal b{display:block;font-size:22px;font-weight:700;letter-spacing:-.5px}
+  .ebal span{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.07em}
+  .ebal .net b{color:var(--ink)}
+  .qrow+.qrow{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
   .confz{position:fixed;width:7px;height:7px;border-radius:50%;background:var(--ink);pointer-events:none;z-index:60}
   @media (prefers-reduced-motion: no-preference){
     .btn,.pill-w,.add,.optcard,.dcol,.seg button,.chk-w,nav button{transition:transform .13s cubic-bezier(.4,0,.2,1)}
@@ -164,7 +169,7 @@ const DEFAULT_PLAN={person:"You",summary:"Default 45-day fat-loss cut.",targets:
 
 let sb=null, user=null, plan=null, profileName=null, profileData={}, logs={}, weights=[], myFoods=[];
 let mode="loading", tab="today", mealCat="morning", workoutDay=0, aiPending=null, fatalMsg="";
-let dinnerSel=[], dinnerResult=null, dinnerBusy=false;
+let dinnerSel=[], dinnerResult=null, dinnerBusy=false, addMode="describe";
 let ob={step:0,d:{},error:null}, authMode="login", authEmailVal="";
 
 function fmt(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
@@ -182,7 +187,7 @@ async function loadAll(){
   const [pf,pl,lg,wt,sf]=await Promise.all([
     sb.from("profiles").select("name,data").eq("user_id",uid).maybeSingle(),
     sb.from("plans").select("plan,created_at").eq("user_id",uid).maybeSingle(),
-    sb.from("daily_logs").select("log_date,meals,steps,workout_done,water,workout_kcal").eq("user_id",uid),
+    sb.from("daily_logs").select("log_date,meals,steps,workout_done,water,workout_kcal,active_kcal").eq("user_id",uid),
     sb.from("weights").select("weigh_date,kg").eq("user_id",uid).order("weigh_date"),
     sb.from("saved_foods").select("name,kcal,protein,uses,last_used").eq("user_id",uid)
   ]);
@@ -190,12 +195,12 @@ async function loadAll(){
   profileData=pf.data&&pf.data.data?pf.data.data:{};
   plan=pl.data?normalizePlan(pl.data.plan):null;
   if(plan&&pl.data&&pl.data.created_at&&!pl.data.plan.start)plan.start=pl.data.created_at.slice(0,10);
-  logs={};(lg.data||[]).forEach(r=>{logs[r.log_date]={meals:r.meals||[],steps:r.steps||0,workout:!!r.workout_done,water:r.water||0,workoutKcal:r.workout_kcal||0}});
+  logs={};(lg.data||[]).forEach(r=>{logs[r.log_date]={meals:r.meals||[],steps:r.steps||0,workout:!!r.workout_done,water:r.water||0,workoutKcal:r.workout_kcal||0,activeKcal:r.active_kcal||0}});
   weights=(wt.data||[]).map(r=>({date:r.weigh_date,kg:Number(r.kg)}));
   myFoods=(sf&&sf.data?sf.data:[]).map(r=>({n:r.name,k:r.kcal,p:r.protein,uses:r.uses,last:r.last_used})).sort((a,b)=>(b.uses-a.uses)||(a.last<b.last?1:-1));
 }
 let _saveT={};
-function flushLog(date){const l=logs[date];if(!l||!user)return;sb.from("daily_logs").upsert({user_id:user.id,log_date:date,meals:l.meals,steps:l.steps,workout_done:l.workout,water:l.water||0,workout_kcal:l.workoutKcal||0,updated_at:new Date().toISOString()},{onConflict:"user_id,log_date"}).then(r=>{if(r.error)console.warn("saveLog",r.error.message)})}
+function flushLog(date){const l=logs[date];if(!l||!user)return;sb.from("daily_logs").upsert({user_id:user.id,log_date:date,meals:l.meals,steps:l.steps,workout_done:l.workout,water:l.water||0,workout_kcal:l.workoutKcal||0,active_kcal:l.activeKcal||0,updated_at:new Date().toISOString()},{onConflict:"user_id,log_date"}).then(r=>{if(r.error)console.warn("saveLog",r.error.message)})}
 function saveLog(date){if(_saveT[date])clearTimeout(_saveT[date]);_saveT[date]=setTimeout(()=>{_saveT[date]=null;flushLog(date)},600)}
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")Object.keys(_saveT).forEach(d=>{if(_saveT[d]){clearTimeout(_saveT[d]);_saveT[d]=null;flushLog(d)}})});
 window.addEventListener("pagehide",()=>Object.keys(_saveT).forEach(d=>{if(_saveT[d]){clearTimeout(_saveT[d]);_saveT[d]=null;flushLog(d)}}));
@@ -205,12 +210,12 @@ function delWeight(date){sb.from("weights").delete().eq("user_id",user.id).eq("w
 async function savePlan(p){const r=await sb.from("plans").upsert({user_id:user.id,plan:p},{onConflict:"user_id"});if(r.error)console.warn("savePlan",r.error.message)}
 async function saveProfile(prof,name){const r=await sb.from("profiles").upsert({user_id:user.id,name:name||"",data:prof,updated_at:new Date().toISOString()},{onConflict:"user_id"});if(r.error)console.warn("saveProfile",r.error.message)}
 
-function logFor(k){if(!logs[k])logs[k]={meals:[],steps:0,workout:false,water:0,workoutKcal:0};return logs[k]}
+function logFor(k){if(!logs[k])logs[k]={meals:[],steps:0,workout:false,water:0,workoutKcal:0,activeKcal:0};return logs[k]}
 function programWeek(k){if(!plan||!plan.start)return 0;const a=new Date(plan.start+"T00:00"),b=new Date(k+"T00:00");const days=Math.floor((b-a)/86400000);if(days<0)return 0;return Math.min(6,Math.floor(days/7)+1)}
 function totals(k){const l=logFor(k);let kc=0,pr=0;l.meals.forEach(m=>{kc+=m.k;pr+=m.p});return{kc,pr}}
 function latestWeight(){return weights.length?weights[weights.length-1].kg:(plan?plan.targets.startWeight:0)}
 function workoutEstimate(date){const wk=programWeek(date),dd=dow(date);if(plan&&plan.sessions[dd]&&plan.sessions[dd].exercises.length&&wk>=1&&plan.ladder[wk-1]){const r=String(plan.ladder[wk-1].burn||"").split(/[–-]/).map(x=>parseInt(x,10)).filter(n=>!isNaN(n));if(r.length===2)return Math.round((r[0]+r[1])/2);if(r.length===1)return r[0]}return 200}
-function burnEst(date){const l=logFor(date),cw=latestWeight();let b=Math.round((l.steps||0)*0.0005*cw);if(l.workout)b+=(l.workoutKcal||0);return b}
+function burnEst(date){const l=logFor(date);if(l.activeKcal>0)return l.activeKcal;const cw=latestWeight();let b=Math.round((l.steps||0)*0.0005*cw);if(l.workout)b+=(l.workoutKcal||0);return b}
 function isTrainingDay(k){if(!plan||!plan.sessions)return false;const dd=dow(k);return !!(plan.sessions[dd]&&plan.sessions[dd].exercises&&plan.sessions[dd].exercises.length)}
 function waterTargetL(k){if(plan&&plan.targets&&plan.targets.waterL)return plan.targets.waterL;const w=latestWeight()||(plan?plan.targets.startWeight:70)||70;let L=w*0.035;if(k&&isTrainingDay(k))L+=0.5;return Math.min(4,Math.max(2,Math.round(L*10)/10))}
 function fmtL(x){return String(+(+x).toFixed(2))}
@@ -350,14 +355,11 @@ function renderToday(){
   view.innerHTML=`
   <div class="strip">${week.map(k=>{const dt=new Date(k+"T00:00");const sel=k===cur;return `<button class="dcol ${sel?"on":""}" data-day="${k}"><span class="dw">${WD[dt.getDay()]}</span><span class="dn">${dt.getDate()}</span>${active(k)&&!sel?'<span class="dot"></span>':""}</button>`}).join("")}</div>
   <div class="hero"><div class="lbl">${wk>=1?("Program · Week "+wk):"Today's session"}</div><div class="ht">${esc(focus)}</div><div class="hs">${isRest?"Rest day — just hit your steps":(lad?("Target burn "+esc(lad.burn)+" kcal · "+Number(lad.steps).toLocaleString()+" steps"):"Easy start")}</div>${isRest?"":`<div class="hrow"><button class="pill-w" data-go="workout">View session guide</button>${l.workout?`<button class="pill-w" data-wlog style="background:rgba(255,255,255,.16);color:#fff">✓ ${l.workoutKcal||0} kcal</button>`:'<button class="chk-w" data-wlog></button>'}</div>`}</div>
-  <div class="card"><div class="lbl">Intake · ${P.targets.kcal} kcal · ${P.targets.protein} g protein · ${fmtL(waterTargetL(cur))} L water</div><div class="rings">${ringHtml(t.kc,P.targets.kcal,"kcal")}${ringHtml(t.pr,P.targets.protein,"protein")}${ringHtml(waterLogged(cur),waterTargetL(cur),"water",fmtL(waterLogged(cur)))}</div><div class="wctl"><span class="unit">Water · ${fmtL(waterLogged(cur))} / ${fmtL(waterTargetL(cur))} L <span class="hint" style="display:inline">· 250 ml a tap</span></span><span class="wbtns"><button class="add" data-water="-1">−</button><button class="add" data-water="1">+</button></span></div>${l.meals.length?l.meals.map((m,i)=>`<div class="item"><div><div class="nm">${esc(m.n)}</div><div class="mc">${m.k} kcal · ${m.p} g</div></div><button class="x" data-del="${i}">×</button></div>`).join(""):`<div class="empty">Nothing logged yet.</div>`}<button class="btn sec sm" style="margin-top:14px;width:100%" data-go="meals">+ Add food</button></div>
-  <div class="card"><div class="lbl">Energy today</div><div style="display:flex;justify-content:space-around;text-align:center">
-    <div><div class="big" style="font-size:23px">${t.kc}</div><div class="unit">eaten</div></div>
-    <div><div class="big" style="font-size:23px">${burned}</div><div class="unit">burned</div></div>
-    <div><div class="big" style="font-size:23px">${t.kc-burned}</div><div class="unit">net</div></div></div>
-    <div class="hint">Burned = steps + completed workout (active calories).</div></div>
-  <div class="card"><div class="lbl">Steps${lad?(" · goal "+Number(lad.steps).toLocaleString()):""}</div><div class="row"><input type="number" id="stepsin" inputmode="numeric" placeholder="steps today" value="${l.steps||""}"><button class="btn sm" data-saysteps>Save</button></div>${lad?'<div style="margin-top:8px">'+progBar(l.steps||0,lad.steps,"var(--ink)")+"</div>":""}</div>
-  <div class="card"><div class="lbl">Quick weigh-in</div><div class="row"><input type="number" id="wq" step="0.1" inputmode="decimal" placeholder="kg"><button class="btn sm" data-qweight>Log</button></div><div class="hint">Weigh same time, morning, post-bathroom. Track the weekly trend.</div></div>`;
+  <div class="card"><div class="lbl">Intake · ${P.targets.kcal} kcal · ${P.targets.protein} g protein · ${fmtL(waterTargetL(cur))} L water</div><div class="rings">${ringHtml(t.kc,P.targets.kcal,"kcal")}${ringHtml(t.pr,P.targets.protein,"protein")}${ringHtml(waterLogged(cur),waterTargetL(cur),"water",fmtL(waterLogged(cur)))}</div><div class="ebal"><div><b>${t.kc}</b><span>eaten</span></div><div><b>${burned}</b><span>burned</span></div><div class="net"><b>${t.kc-burned}</b><span>net kcal</span></div></div><div class="wctl"><span class="unit">Water · ${fmtL(waterLogged(cur))} / ${fmtL(waterTargetL(cur))} L</span><span class="wbtns"><button class="add" data-water="-1">−</button><button class="add" data-water="1">+</button></span></div>${l.meals.length?l.meals.map((m,i)=>`<div class="item"><div><div class="nm">${esc(m.n)}</div><div class="mc">${m.k} kcal · ${m.p} g</div></div><button class="x" data-del="${i}">×</button></div>`).join(""):`<div class="empty">Nothing logged yet.</div>`}<button class="btn sec sm" style="margin-top:14px;width:100%" data-go="meals">+ Add food</button></div>
+  <div class="card"><div class="lbl">Quick log</div>
+    <div class="qrow"><label>Steps${lad?(" · goal "+Number(lad.steps).toLocaleString()):""}</label><div class="row"><input type="number" id="stepsin" inputmode="numeric" placeholder="steps today" value="${l.steps||""}"><button class="btn sm" data-saysteps>Save</button></div>${lad?'<div style="margin-top:10px">'+progBar(l.steps||0,lad.steps,"var(--ink)")+"</div>":""}</div>
+    <div class="qrow"><label>Active calories · from your watch</label><div class="row"><input type="number" id="activein" inputmode="numeric" placeholder="e.g. 640" value="${l.activeKcal||""}"><button class="btn sm" data-sayactive>Save</button></div></div>
+    <div class="qrow"><label>Weight today</label><div class="row"><input type="number" id="wq" step="0.1" inputmode="decimal" placeholder="kg"><button class="btn sm" data-qweight>Log</button></div></div></div>`;
 }
 function renderWorkout(){
   const P=plan,wk=programWeek(cur),days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],sel=workoutDay,s=P.sessions[sel]||{title:"Rest",exercises:[]};
@@ -380,10 +382,7 @@ function renderMeals(){
   const rem=remainingMacros(),chips=dinnerChips();
   view.innerHTML=`
   <div class="card"><div class="lbl">🍽 Dinner solver · ${rem.kcal} kcal · ${rem.protein} g protein left</div><div class="hint" style="margin:-2px 0 11px">Pick what you've got on hand — Claude builds dinner from your remaining macros.</div>${chips.length?`<div class="chips">${chips.map(c=>`<button class="chip ${dinnerSel.includes(c)?"on":""}" data-dchip="${esc(c)}">${esc(c)}</button>`).join("")}</div>`:""}<input id="dinx" placeholder="+ add anything, comma-separated" style="margin-top:11px"><button class="btn" style="margin-top:12px;width:100%" data-dsolve>Solve dinner</button><div id="dinnerout">${!dinnerBusy?dinnerResultHtml(dinnerResult):""}</div></div>
-  <div class="card"><div class="lbl">✨ Describe your food · AI estimate</div><textarea id="aitext" rows="2" placeholder="e.g. 2 boiled eggs, 1 slice sourdough toast, ¼ avocado"></textarea><div class="row" style="margin-top:12px"><button class="btn" data-aiest>Estimate with AI</button><button class="btn sec sm" data-aikey title="API key">⚙ Key</button></div><div id="airesult"></div><div class="hint">Powered by Claude Sonnet 4.6 via your server. Key stays in the server's <b>.env</b> — never in the browser.</div></div>
-  ${myFoods.length?`<div class="card"><div class="lbl">Your foods · tap to log</div>${myFoods.slice(0,8).map((f,i)=>`<div class="optcard"><div><div class="nm">${esc(f.n)}</div><div class="mc">${f.k} kcal · ${f.p} g · ${f.uses}×</div></div><button class="add" data-myfood="${i}">+</button></div>`).join("")}</div>`:""}
-  <div class="card"><div class="lbl">Add fit-food to ${cur===today()?"today":esc(cur)}</div><div class="seg">${cats.map(c=>`<button data-cat="${c[0]}" class="${mealCat===c[0]?"on":""}">${c[1]}</button>`).join("")}</div>${(P.foods[mealCat]||[]).map((f,i)=>`<div class="optcard"><div><div class="nm">${esc(f.n)}</div><div class="mc">${f.k} kcal · ${f.p} g · ${esc(f.d)}</div></div><button class="add" data-food="${mealCat}:${i}">+</button></div>`).join("")}</div>
-  <div class="card"><div class="lbl">Custom · manual</div><div style="margin-bottom:12px"><label>Name</label><input id="cn" placeholder="e.g. Chipotle bowl"></div><div class="grid2" style="margin-bottom:14px"><div><label>Calories</label><input id="ck" type="number" inputmode="numeric"></div><div><label>Protein (g)</label><input id="cp" type="number" inputmode="numeric"></div></div><button class="btn" data-custom>Add custom food</button></div>`;
+  <div class="card"><div class="lbl">Add food to ${cur===today()?"today":esc(cur)}</div>${myFoods.length?`<div class="hint" style="margin:-2px 0 9px">Your foods · tap to re-log</div><div class="chips" style="margin-bottom:16px">${myFoods.slice(0,6).map((f,i)=>`<button class="chip" data-myfood="${i}">${esc(f.n)} · ${f.k}</button>`).join("")}</div>`:""}<div class="seg">${[["describe","✨ Describe"],["plan","Plan foods"],["custom","Custom"]].map(m=>`<button data-addmode="${m[0]}" class="${addMode===m[0]?"on":""}">${m[1]}</button>`).join("")}</div>${addMode==="describe"?`<textarea id="aitext" rows="2" placeholder="e.g. 2 boiled eggs, 1 slice sourdough, ¼ avocado" style="margin-top:14px"></textarea><div class="row" style="margin-top:12px"><button class="btn" style="flex:1" data-aiest>Estimate with AI</button><button class="btn sec sm" data-aikey title="API key">⚙</button></div><div id="airesult"></div>`:addMode==="plan"?`<div class="seg" style="margin-top:14px">${cats.map(c=>`<button data-cat="${c[0]}" class="${mealCat===c[0]?"on":""}">${c[1]}</button>`).join("")}</div>${(P.foods[mealCat]||[]).map((f,i)=>`<div class="optcard"><div><div class="nm">${esc(f.n)}</div><div class="mc">${f.k} kcal · ${f.p} g · ${esc(f.d)}</div></div><button class="add" data-food="${mealCat}:${i}">+</button></div>`).join("")}`:`<div style="margin:14px 0 12px"><label>Name</label><input id="cn" placeholder="e.g. Chipotle bowl"></div><div class="grid2" style="margin-bottom:14px"><div><label>Calories</label><input id="ck" type="number" inputmode="numeric"></div><div><label>Protein (g)</label><input id="cp" type="number" inputmode="numeric"></div></div><button class="btn" style="width:100%" data-custom>Add custom food</button>`}</div>`;
 }
 function showAi(html){const el=document.getElementById("airesult");if(el)el.innerHTML=html}
 function remainingMacros(){const t=totals(cur);return{kcal:Math.max(0,Math.round(plan.targets.kcal-t.kc)),protein:Math.max(0,Math.round(plan.targets.protein-t.pr))}}
@@ -455,9 +454,11 @@ view.addEventListener("click",e=>{
   if(t.hasAttribute("data-wlog")){openWorkoutLog();return}
   if(t.dataset.water!==undefined){const l=logFor(cur);l.water=Math.max(0,(l.water||0)+(+t.dataset.water));saveLog(cur);render();return}
   if(t.hasAttribute("data-saysteps")){logFor(cur).steps=+document.getElementById("stepsin").value||0;saveLog(cur);render();return}
+  if(t.hasAttribute("data-sayactive")){logFor(cur).activeKcal=Math.max(0,+document.getElementById("activein").value||0);saveLog(cur);render();return}
   if(t.hasAttribute("data-qweight")){const v=parseFloat(document.getElementById("wq").value);if(v)addWeight(today(),v);return}
   if(t.dataset.wday!==undefined){workoutDay=+t.dataset.wday;render();return}
   if(t.dataset.cat){mealCat=t.dataset.cat;render();return}
+  if(t.dataset.addmode){addMode=t.dataset.addmode;render();return}
   if(t.dataset.food){const[c,i]=t.dataset.food.split(":");const f=plan.foods[c][+i];logFor(cur).meals.push({n:f.n,k:f.k,p:f.p});saveLog(cur);saveFood(f.n,f.k,f.p);t.textContent="✓";t.classList.add("done");t.classList.remove("pop");void t.offsetWidth;t.classList.add("pop");return}
   if(t.dataset.myfood!==undefined){const f=myFoods[+t.dataset.myfood];if(f){logFor(cur).meals.push({n:f.n,k:f.k,p:f.p});saveLog(cur);saveFood(f.n,f.k,f.p);t.textContent="✓";t.classList.add("done");t.classList.remove("pop");void t.offsetWidth;t.classList.add("pop")}return}
   if(t.hasAttribute("data-custom")){const n=document.getElementById("cn").value.trim();const k=+document.getElementById("ck").value||0,p=+document.getElementById("cp").value||0;if(n&&(k||p)){logFor(cur).meals.push({n,k,p});saveLog(cur);saveFood(n,k,p);tab="today";render()}return}
